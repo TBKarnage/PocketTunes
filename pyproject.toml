@@ -1,16 +1,16 @@
 [project]
-name = "kidtune"
-version = "1.0.0"
-description = "Kid-friendly music request portal for Plex & Plexamp with explicit safeguards and full metadata tagging."
+name = "pockettunes"
+version = "2.0.0"
+description = "Remote, family-safe music request portal & offline MP3 player sync for Lidarr & Plex."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Tyler Burks" }]
 requires-python = ">=3.11"
 
 [project.urls]
-Homepage = "https://github.com/TBKarnage/KidTune"
-Repository = "https://github.com/TBKarnage/KidTune"
-Issues = "https://github.com/TBKarnage/KidTune/issues"
+Homepage = "https://github.com/TBKarnage/PocketTunes"
+Repository = "https://github.com/TBKarnage/PocketTunes"
+Issues = "https://github.com/TBKarnage/PocketTunes/issues"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

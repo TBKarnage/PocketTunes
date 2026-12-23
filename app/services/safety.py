@@ -4,6 +4,7 @@ import re
 from typing import Iterable, Optional
 
 from app.models import (
+    AgeTier,
     CatalogAlbum,
     CatalogTrack,
     ExplicitVerdict,
@@ -11,10 +12,10 @@ from app.models import (
     SafetyAssessment,
 )
 
-# Whole-word explicit profanity & mature theme patterns.
+# Tiered profanity & mature theme patterns.
 # Strict word boundaries ensure ordinary kid-safe words (e.g. Classical, grapes,
 # cocktails, something, hella) are never false-positived.
-_BUILTIN_PROFANITY_PATTERNS: tuple[tuple[str, str], ...] = (
+_HARD_EXPLICIT_PATTERNS: tuple[tuple[str, str], ...] = (
     ("f-word", r"\bf(?:[u\*\u2022@#\$!_]+(?:c|[\*\u2022@#\$!_])k+|[\*\u2022@#\$!_]{2}k+)(?:ing|ed|er|ers|s)?\b"),
     ("s-word", r"\bs+h[i1!\*\u2022@#\$_]+t+(?:ty|ting|ted|head|s)?\b"),
     ("b-word", r"\bb(?:[i1!\*\u2022@#\$_]+t+c+h+|[\*\u2022@#\$!_]{2}ch)(?:es|ing|ed|y)?\b"),
@@ -27,22 +28,13 @@ _BUILTIN_PROFANITY_PATTERNS: tuple[tuple[str, str], ...] = (
     ("slut", r"\bslut(?:s|ty)?\b"),
     ("bastard", r"\bbastard(?:s)?\b"),
     ("asshole", r"\basshole(?:s)?\b"),
-    ("ass", r"\b(?:ass|badass|dumbass|jackass|smartass|fatass)(?:es)?\b"),
     ("bullshit", r"\bbull\s*shit\b"),
-    ("damn", r"\b(?:god)?damn(?:ed|it|s)?\b"),
-    ("piss", r"\bpiss(?:ed|ing|es)?\b"),
-    (
-        "hell-profanity",
-        r"\b(?:go(?:ing)?\s+(?:straight\s+)?to\s+hell|burn\s+in\s+hell|hell\s+of\s+a|what\s+the\s+hell|from\s+hell)\b",
-    ),
     ("n-word", r"\bn[i1!\*\u2022@#\$_]+g+g+(?:a|ah|er|ers|as|ahs)\b"),
     ("fag", r"\bfag(?:got|gots|s)?\b"),
-    ("sexual", r"\bsex(?:y|ual|ually|uality|iest|ier)?\b"),
     (
         "explicit-sexual",
         r"\b(?:porn(?:ography|o)?|horny|orgasm|stripper|strippers|erotic|nudes|boobs|tits|titties|blowjob|handjob|masturbat(?:e|ing|ion)|condom|dildo|threesome|foreplay)\b",
     ),
-    ("drugs", r"\bdrugs?\b"),
     ("cocaine", r"\bcocaine\b"),
     ("heroin", r"\bheroin\b"),
     ("meth", r"\b(?:crystal\s+)?meth(?:amphetamine)?\b"),
@@ -61,20 +53,58 @@ _BUILTIN_PROFANITY_PATTERNS: tuple[tuple[str, str], ...] = (
     ("explicit-tag", r"\b(?:parental\s+advisory|uncensored|explicit\s+version|dirty\s+version|nsfw)\b"),
 )
 
-_COMPILED_BUILTIN = tuple(
-    (label, re.compile(pattern, re.IGNORECASE))
-    for label, pattern in _BUILTIN_PROFANITY_PATTERNS
+_MODERATE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("ass", r"\b(?:ass|badass|dumbass|jackass|smartass|fatass)(?:es)?\b"),
+    ("damn", r"\b(?:god)?damn(?:ed|it|s)?\b"),
+    ("piss", r"\bpiss(?:ed|ing|es)?\b"),
+    (
+        "hell-profanity",
+        r"\b(?:go(?:ing)?\s+(?:straight\s+)?to\s+hell|burn\s+in\s+hell|hell\s+of\s+a|what\s+the\s+hell|from\s+hell)\b",
+    ),
+    ("sexual", r"\bsex(?:y|ual|ually|uality|iest|ier)?\b"),
+    ("drugs", r"\bdrugs?\b"),
 )
+
+_KID_EXTRA_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("alcohol-heavy", r"\b(?:wasted|blackout\s+drunk|get(?:ting)?\s+drunk|hangover|vodka|tequila|whiskey|hennessy|henny)\b"),
+    ("mild-profanity", r"\b(?:crap|screw\s+you|shut\s+the\s+hell\s+up)\b"),
+    ("violent-theme", r"\b(?:murder(?:ed|ing|er)?|pull\s+the\s+trigger|glock|shoot\s+em|gunshot)\b"),
+)
+
+_COMPILED_HARD = tuple(
+    (label, re.compile(pattern, re.IGNORECASE))
+    for label, pattern in _HARD_EXPLICIT_PATTERNS
+)
+_COMPILED_MODERATE = tuple(
+    (label, re.compile(pattern, re.IGNORECASE))
+    for label, pattern in _MODERATE_PATTERNS
+)
+_COMPILED_KID_EXTRA = tuple(
+    (label, re.compile(pattern, re.IGNORECASE))
+    for label, pattern in _KID_EXTRA_PATTERNS
+)
+
+
+def _patterns_for_age_tier(age_tier: AgeTier) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    if age_tier == AgeTier.UNRESTRICTED:
+        return ()
+    if age_tier == AgeTier.TEEN:
+        return _COMPILED_HARD
+    if age_tier == AgeTier.TWEEN:
+        return _COMPILED_HARD + _COMPILED_MODERATE
+    # AgeTier.KID (default strictest G-rated filter)
+    return _COMPILED_HARD + _COMPILED_MODERATE + _COMPILED_KID_EXTRA
 
 
 def find_profanity_matches(
     text: str,
     custom_blocked_words: Iterable[str] = (),
+    age_tier: AgeTier = AgeTier.TWEEN,
 ) -> list[str]:
     if not text:
         return []
     matches: list[str] = []
-    for label, regex in _COMPILED_BUILTIN:
+    for label, regex in _patterns_for_age_tier(age_tier):
         if regex.search(text):
             matches.append(label)
 
@@ -86,8 +116,40 @@ def find_profanity_matches(
         if pattern.search(text):
             matches.append(cleaned)
 
-    # Deduplicate preserving order
     return list(dict.fromkeys(matches))
+
+
+def extract_flagged_lyric_lines(
+    lyrics_text: str,
+    custom_blocked_words: Iterable[str] = (),
+    age_tier: AgeTier = AgeTier.TWEEN,
+    max_lines: int = 8,
+) -> list[str]:
+    """Return individual lines from lyrics that triggered any safety pattern."""
+    if not lyrics_text:
+        return []
+    patterns = list(_patterns_for_age_tier(age_tier))
+    for word in custom_blocked_words:
+        cleaned = word.strip()
+        if cleaned:
+            patterns.append(
+                (cleaned, re.compile(rf"(?<!\w){re.escape(cleaned)}(?!\w)", re.IGNORECASE))
+            )
+    if not patterns:
+        return []
+
+    flagged: list[str] = []
+    seen: set[str] = set()
+    for raw_line in lyrics_text.splitlines():
+        line = re.sub(r"^\[\d{2}:\d{2}(?:\.\d{1,3})?\]\s*", "", raw_line).strip()
+        if not line or line.lower() in seen:
+            continue
+        if any(regex.search(line) for _, regex in patterns):
+            seen.add(line.lower())
+            flagged.append(line)
+            if len(flagged) >= max_lines:
+                break
+    return flagged
 
 
 def is_artist_blocked(artist: str, blocked_artists: Iterable[str]) -> bool:
@@ -111,12 +173,14 @@ def assess_request(
     lyrics_checked: bool = False,
     source_url: Optional[str] = None,
     policy_mode: PolicyMode = PolicyMode.HYBRID,
+    age_tier: AgeTier = AgeTier.TWEEN,
     blocked_words: Iterable[str] = (),
     blocked_artists: Iterable[str] = (),
     max_track_duration_sec: int = 600,
 ) -> SafetyAssessment:
     reasons: list[str] = []
     matched_profanity: list[str] = []
+    flagged_lines: list[str] = []
 
     # 1. Check query and track metadata against blocked words / artists
     text_to_scan = " ".join(
@@ -129,12 +193,10 @@ def assess_request(
         ]
         if part
     )
-    query_hits = find_profanity_matches(text_to_scan, blocked_words)
+    query_hits = find_profanity_matches(text_to_scan, blocked_words, age_tier=age_tier)
     if query_hits:
         matched_profanity.extend(query_hits)
-        reasons.append(
-            f"Blocked term detected ({', '.join(query_hits)})"
-        )
+        reasons.append(f"Blocked term detected ({', '.join(query_hits)})")
 
     if track and is_artist_blocked(track.artist, blocked_artists):
         reasons.append(f"Artist '{track.artist}' is on the parent blocklist")
@@ -145,8 +207,8 @@ def assess_request(
         return SafetyAssessment(
             verdict=ExplicitVerdict.EXPLICIT,
             allowed_auto=False,
-            requires_approval=False,
-            blocked=True,
+            requires_approval=(policy_mode == PolicyMode.STRICT),
+            blocked=(policy_mode != PolicyMode.STRICT),
             reasons=reasons,
             matched_profanity=matched_profanity,
             clean_alternative=track.clean_alternative if track else None,
@@ -154,11 +216,14 @@ def assess_request(
 
     # 2. Check lyrics profanity / mature themes (catches untagged explicit tracks!)
     if lyrics_text:
-        lyric_hits = find_profanity_matches(lyrics_text, blocked_words)
+        lyric_hits = find_profanity_matches(lyrics_text, blocked_words, age_tier=age_tier)
         if lyric_hits:
             matched_profanity.extend(lyric_hits)
+            flagged_lines = extract_flagged_lyric_lines(
+                lyrics_text, blocked_words, age_tier=age_tier
+            )
             reasons.append(
-                f"Explicit or mature language detected in song lyrics ({', '.join(lyric_hits)})"
+                f"Explicit or mature language detected in lyrics ({', '.join(lyric_hits)})"
             )
             return SafetyAssessment(
                 verdict=ExplicitVerdict.EXPLICIT,
@@ -167,6 +232,7 @@ def assess_request(
                 blocked=True,
                 reasons=reasons,
                 matched_profanity=matched_profanity,
+                flagged_lyric_lines=flagged_lines,
                 clean_alternative=track.clean_alternative if track else None,
             )
 
@@ -206,8 +272,10 @@ def assess_request(
             reasons=["Song could not be verified automatically — sent to Parent Approval"],
         )
 
-    # 5. Explicit catalog tag
-    if track.explicit_verdict == ExplicitVerdict.EXPLICIT or track.is_explicit:
+    # 5. Explicit catalog tag (skipped if kid age_tier is UNRESTRICTED)
+    if age_tier != AgeTier.UNRESTRICTED and (
+        track.explicit_verdict == ExplicitVerdict.EXPLICIT or track.is_explicit
+    ):
         msg = "Marked explicit in music catalog"
         if track.clean_alternative:
             msg += " (clean edit available)"
@@ -243,7 +311,7 @@ def assess_request(
         )
 
     # 7. Unverified catalog rating
-    if track.explicit_verdict == ExplicitVerdict.UNVERIFIED:
+    if age_tier != AgeTier.UNRESTRICTED and track.explicit_verdict == ExplicitVerdict.UNVERIFIED:
         if policy_mode == PolicyMode.AUTO_CLEAN:
             return SafetyAssessment(
                 verdict=ExplicitVerdict.UNVERIFIED,
@@ -260,9 +328,10 @@ def assess_request(
             reasons=["Explicitness unverified — sent to Parent Approval"],
         )
 
-    # 8. Track from a Parental Advisory / Explicit album whose lyrics could not be verified clean
+    # 8. Track from an Explicit album whose lyrics could not be verified clean
     if (
-        track.collection_explicit
+        age_tier != AgeTier.UNRESTRICTED
+        and track.collection_explicit
         and track.explicit_verdict != ExplicitVerdict.CLEANED_EDIT
         and not lyrics_text
     ):
@@ -284,7 +353,7 @@ def assess_request(
             ],
         )
 
-    # 9. Verified CLEAN or CLEANED_EDIT
+    # 9. Verified CLEAN / CLEANED_EDIT (or UNRESTRICTED age tier)
     if policy_mode == PolicyMode.STRICT:
         return SafetyAssessment(
             verdict=track.explicit_verdict,
@@ -297,7 +366,10 @@ def assess_request(
     label = (
         "Verified clean / radio edit"
         if track.explicit_verdict == ExplicitVerdict.CLEANED_EDIT
-        else "Verified clean (lyrics checked)" if (lyrics_checked and lyrics_text)
+        else "Verified clean (lyrics checked)"
+        if (lyrics_checked and lyrics_text)
+        else "Allowed by age profile"
+        if age_tier == AgeTier.UNRESTRICTED
         else "Verified clean in music catalog"
     )
     return SafetyAssessment(
@@ -314,6 +386,7 @@ def assess_album(
     query: str,
     album: CatalogAlbum,
     policy_mode: PolicyMode = PolicyMode.HYBRID,
+    age_tier: AgeTier = AgeTier.TWEEN,
     blocked_words: Iterable[str] = (),
     blocked_artists: Iterable[str] = (),
 ) -> SafetyAssessment:
@@ -321,7 +394,7 @@ def assess_album(
     matched_profanity: list[str] = []
 
     text_to_scan = " ".join(part for part in [query, album.title, album.artist] if part)
-    hits = find_profanity_matches(text_to_scan, blocked_words)
+    hits = find_profanity_matches(text_to_scan, blocked_words, age_tier=age_tier)
     if hits:
         matched_profanity.extend(hits)
         reasons.append(f"Blocked term detected ({', '.join(hits)})")
@@ -339,7 +412,9 @@ def assess_album(
             matched_profanity=matched_profanity,
         )
 
-    if album.is_explicit or album.explicit_verdict == ExplicitVerdict.EXPLICIT:
+    if age_tier != AgeTier.UNRESTRICTED and (
+        album.is_explicit or album.explicit_verdict == ExplicitVerdict.EXPLICIT
+    ):
         msg = "Album is marked Parental Advisory / Explicit"
         if album.clean_alternative_id:
             msg += " (clean edition available)"
@@ -351,7 +426,7 @@ def assess_album(
             reasons=[msg],
         )
 
-    if album.explicit_verdict == ExplicitVerdict.UNVERIFIED:
+    if age_tier != AgeTier.UNRESTRICTED and album.explicit_verdict == ExplicitVerdict.UNVERIFIED:
         if policy_mode == PolicyMode.AUTO_CLEAN:
             return SafetyAssessment(
                 verdict=ExplicitVerdict.UNVERIFIED,

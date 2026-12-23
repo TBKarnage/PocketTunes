@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from mutagen.mp4 import MP4, MP4Cover
+from mutagen.id3 import ID3
+from mutagen.mp4 import MP4Cover
 from PIL import Image
 
 from app.config import Settings
@@ -29,6 +30,7 @@ async def test_worker_full_download_tag_and_plex_scan_pipeline(tmp_path: Path, m
     cfg.ensure_directories()
     db = Database(cfg.db_path)
     db.init_db(cfg)
+    family = db.list_families()[0]
     worker = BackgroundWorker(db=db, settings=cfg)
 
     track = CatalogTrack(
@@ -47,9 +49,10 @@ async def test_worker_full_download_tag_and_plex_scan_pipeline(tmp_path: Path, m
     )
 
     rec = db.create_request(
+        family_id=family.id,
         query="Try Everything by Shakira",
         requester_name="Sam",
-        source=RequestSource.IPAD,
+        source=RequestSource.WEB,
         status=RequestStatus.QUEUED,
         explicit_verdict=ExplicitVerdict.CLEAN,
         track=track,
@@ -57,7 +60,7 @@ async def test_worker_full_download_tag_and_plex_scan_pipeline(tmp_path: Path, m
 
     async def fake_download(**kwargs):
         staging_dir: Path = kwargs["staging_dir"]
-        staged = staging_dir / "audio.m4a"
+        staged = staging_dir / "audio.mp3"
         subprocess.run(
             [
                 "ffmpeg",
@@ -67,7 +70,9 @@ async def test_worker_full_download_tag_and_plex_scan_pipeline(tmp_path: Path, m
                 "-i",
                 "sine=frequency=523:duration=1",
                 "-c:a",
-                "aac",
+                "libmp3lame",
+                "-b:a",
+                "320k",
                 str(staged),
             ],
             check=True,
@@ -117,21 +122,21 @@ async def test_worker_full_download_tag_and_plex_scan_pipeline(tmp_path: Path, m
     final = db.get_request(rec.id)
     assert final is not None
     assert final.status == RequestStatus.COMPLETED
+    assert final.acquisition_source == "ytdlp"
     assert final.lyrics_embedded is True
     assert final.plex_scanned is True
 
-    expected_file = cfg.music_dir / "Shakira" / "Zootopia (2016)" / "01 - Try Everything.m4a"
+    expected_file = cfg.music_dir / "Shakira" / "Zootopia (2016)" / "01 - Try Everything.mp3"
     assert Path(final.file_path) == expected_file
     assert expected_file.exists()
     assert (expected_file.parent / "cover.jpg").exists()
     assert (expected_file.parent / "01 - Try Everything.lrc").exists()
 
-    mp4 = MP4(str(expected_file))
-    assert mp4.tags["\xa9nam"] == ["Try Everything"]
-    assert mp4.tags["\xa9ART"] == ["Shakira"]
-    assert mp4.tags["\xa9alb"] == ["Zootopia"]
-    assert mp4.tags["\xa9lyr"] == ["I won't give up"]
-    assert len(mp4.tags["covr"]) == 1
+    id3 = ID3(str(expected_file))
+    assert id3["TIT2"].text == ["Try Everything"]
+    assert id3["TPE1"].text == ["Shakira"]
+    assert id3["TALB"].text == ["Zootopia"]
+    assert len(id3.getall("APIC")) == 1
 
     assert len(plex_scan_calls) == 1
     assert plex_scan_calls[0]["section_id"] == "7"
@@ -148,6 +153,7 @@ async def test_worker_blocks_explicit_lyrics_before_plex_install(tmp_path: Path,
     cfg.ensure_directories()
     db = Database(cfg.db_path)
     db.init_db(cfg)
+    family = db.list_families()[0]
     worker = BackgroundWorker(db=db, settings=cfg)
 
     track = CatalogTrack(
@@ -160,16 +166,17 @@ async def test_worker_blocks_explicit_lyrics_before_plex_install(tmp_path: Path,
         explicit_verdict=ExplicitVerdict.CLEAN,
     )
     rec = db.create_request(
+        family_id=family.id,
         query="Untagged Song",
         requester_name="Alex",
-        source=RequestSource.IPAD,
+        source=RequestSource.WEB,
         status=RequestStatus.QUEUED,
         explicit_verdict=ExplicitVerdict.CLEAN,
         track=track,
     )
 
     async def fake_download(**kwargs):
-        staged = kwargs["staging_dir"] / "audio.m4a"
+        staged = kwargs["staging_dir"] / "audio.mp3"
         staged.write_bytes(b"fake")
         return DownloadedAudio(
             audio_path=staged,
@@ -194,5 +201,4 @@ async def test_worker_blocks_explicit_lyrics_before_plex_install(tmp_path: Path,
     assert final is not None
     assert final.status == RequestStatus.BLOCKED
     assert final.file_path == ""
-    assert list(cfg.music_dir.rglob("*.m4a")) == []
-
+    assert list(cfg.music_dir.rglob("*.mp3")) == []

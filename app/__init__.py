@@ -1,3 +1,3 @@
-"""KidTune — Family-safe music request server for Plex & Plexamp."""
+"""PocketTunes — Family-safe remote music portal for offline MP3 players, Lidarr & Plex."""
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"

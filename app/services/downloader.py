@@ -10,7 +10,7 @@ from typing import Any, Iterable, Optional
 
 import yt_dlp
 
-from app.models import CatalogTrack, ExplicitVerdict
+from app.models import AgeTier, CatalogTrack, ExplicitVerdict
 from app.services.safety import find_profanity_matches
 
 logger = logging.getLogger(__name__)
@@ -81,6 +81,7 @@ def score_youtube_candidate(
     max_track_duration_sec: int = 600,
     require_clean_title: bool = False,
     blocked_words: Iterable[str] = (),
+    age_tier: AgeTier = AgeTier.TWEEN,
     allow_explicit: bool = False,
 ) -> Optional[float]:
     """Return a preference score for a YouTube search entry, or None if unsafe/invalid."""
@@ -97,10 +98,10 @@ def score_youtube_candidate(
     tags = " ".join(str(t) for t in (entry.get("tags") or []))
     combined_meta = f"{title} {channel} {tags}"
 
-    if not allow_explicit:
+    if not allow_explicit and age_tier != AgeTier.UNRESTRICTED:
         if _EXPLICIT_VIDEO_RE.search(combined_meta):
             return None
-        if find_profanity_matches(combined_meta, blocked_words):
+        if find_profanity_matches(combined_meta, blocked_words, age_tier=age_tier):
             return None
         if description and _EXPLICIT_VIDEO_RE.search(description[:600]):
             return None
@@ -171,9 +172,35 @@ def _probe_video_sync(url: str) -> dict[str, Any]:
         return info
 
 
-def _download_audio_sync(url: str, staging_dir: Path) -> Path:
+def extract_playlist_entries_sync(url: str, max_items: int = 50) -> list[str]:
+    """Extract track queries from a YouTube playlist URL without downloading."""
+    opts = _base_ydl_opts()
+    opts["noplaylist"] = False
+    opts["extract_flat"] = True
+    opts["playlistend"] = max_items
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        entries = info.get("entries") or [] if isinstance(info, dict) else []
+        lines: list[str] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            title = str(entry.get("title") or "").strip()
+            uploader = str(entry.get("uploader") or entry.get("channel") or "").strip()
+            uploader = uploader.removesuffix(" - Topic").strip()
+            if not title or title.lower() in {"[deleted video]", "[private video]"}:
+                continue
+            if " - " in title or not uploader:
+                lines.append(title)
+            else:
+                lines.append(f"{uploader} - {title}")
+        return lines[:max_items]
+
+
+def _download_audio_sync(url: str, staging_dir: Path, mp3_bitrate: int = 320) -> Path:
     staging_dir.mkdir(parents=True, exist_ok=True)
     outtmpl = str(staging_dir / "audio.%(ext)s")
+    bitrate = max(128, min(320, int(mp3_bitrate)))
     opts = _base_ydl_opts()
     opts.update(
         {
@@ -182,18 +209,21 @@ def _download_audio_sync(url: str, staging_dir: Path) -> Path:
             "postprocessors": [
                 {
                     "key": "FFmpegExtractAudio",
-                    "preferredcodec": "m4a",
-                    "preferredquality": "256",
+                    "preferredcodec": "mp3",
+                    "preferredquality": str(bitrate),
                 }
             ],
+            "postprocessor_args": {
+                "ExtractAudio": ["-ar", "44100", "-ac", "2", "-id3v2_version", "3"]
+            },
         }
     )
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
 
-    m4a_files = sorted(staging_dir.glob("*.m4a"))
-    if m4a_files:
-        return m4a_files[0]
+    mp3_files = sorted(staging_dir.glob("*.mp3"))
+    if mp3_files:
+        return mp3_files[0]
 
     any_audio = sorted(p for p in staging_dir.iterdir() if p.is_file())
     if any_audio:
@@ -210,7 +240,9 @@ async def search_and_download_track(
     max_duration_diff_sec: int = 20,
     max_track_duration_sec: int = 600,
     blocked_words: Iterable[str] = (),
+    age_tier: AgeTier = AgeTier.TWEEN,
     allow_unverified_override: bool = False,
+    mp3_bitrate: int = 320,
 ) -> DownloadedAudio:
     if source_url:
         probed = await asyncio.to_thread(_probe_video_sync, source_url)
@@ -218,12 +250,14 @@ async def search_and_download_track(
         duration = int(round(float(probed.get("duration") or 0)))
         title = str(probed.get("title") or fallback_query)
         channel = str(probed.get("channel") or probed.get("uploader") or "")
-        if not allow_unverified_override:
+        if not allow_unverified_override and age_tier != AgeTier.UNRESTRICTED:
             if age_limit >= 18 or _EXPLICIT_VIDEO_RE.search(title):
                 raise UnsafeDownloadCandidateError("Source URL is age-restricted or marked explicit")
             if duration <= 0 or duration > max_track_duration_sec:
                 raise UnsafeDownloadCandidateError("Source URL exceeds duration limits")
-        audio_path = await asyncio.to_thread(_download_audio_sync, source_url, staging_dir)
+        audio_path = await asyncio.to_thread(
+            _download_audio_sync, source_url, staging_dir, mp3_bitrate
+        )
         return DownloadedAudio(
             audio_path=audio_path,
             youtube_url=str(probed.get("webpage_url") or source_url),
@@ -262,6 +296,7 @@ async def search_and_download_track(
             max_track_duration_sec=max_track_duration_sec,
             require_clean_title=require_clean,
             blocked_words=blocked_words,
+            age_tier=age_tier,
             allow_explicit=allow_unverified_override,
         )
         if score is not None:
@@ -285,12 +320,15 @@ async def search_and_download_track(
             max_track_duration_sec=max_track_duration_sec,
             require_clean_title=require_clean,
             blocked_words=blocked_words,
+            age_tier=age_tier,
             allow_explicit=allow_unverified_override,
         )
         if verified_score is None and not allow_unverified_override:
             continue
 
-        audio_path = await asyncio.to_thread(_download_audio_sync, cand_url, staging_dir)
+        audio_path = await asyncio.to_thread(
+            _download_audio_sync, cand_url, staging_dir, mp3_bitrate
+        )
         return DownloadedAudio(
             audio_path=audio_path,
             youtube_url=str(probed.get("webpage_url") or cand_url),

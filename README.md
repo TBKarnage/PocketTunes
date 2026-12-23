@@ -1,145 +1,65 @@
-<p align="center">
-  <img src="app/static/icons/icon-192.png" alt="KidTune Icon" width="96" height="96" />
-</p>
+# PocketTunes — Remote Family-Safe Music Portal & Offline MP3 Player Sync
 
-<h1 align="center">KidTune — Family-Safe Music Requests for Plex &amp; Plexamp</h1>
+PocketTunes is a self-hosted, Dockerized fork of [KidTune](https://github.com/TBKarnage/KidTune) built to pair with [PocketVault](https://github.com/TBKarnage/pocketvault). It lets invited remote families safely discover music (by song, artist, album, **or remembered lyrics**), get kid-safe **"Songs Like This"** recommendations, review flagged lyrics and approve songs, and transfer clean **ID3v2.3 CBR MP3s** straight to offline MP3 players — while sharing your central **Lidarr (`*arr`) + Plex** music library.
 
-<p align="center">
-  <a href="https://github.com/TBKarnage/KidTune/actions/workflows/ci.yml"><img src="https://github.com/TBKarnage/KidTune/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/docker-ready-2496ED" alt="Docker Ready" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
-</p>
+---
 
-KidTune is a self-hosted music request portal designed for kids on iPads and family Google Home setups. It enforces multi-layer explicit content safeguards, downloads clean studio audio via `yt-dlp` + `ffmpeg`, embeds full ID3/MP4 metadata, high-resolution cover art, and synced lyrics, organizes tracks into Plex's artist/album folder structure, and automatically triggers a Plex library scan so new songs show up right away in **Plexamp**.
+## Key Features
 
-## Features
-
-- **iPad-Friendly PWA**: Runs full-screen on iPads via Safari -> **Share** -> **Add to Home Screen** (no Mac, Xcode, or App Store account required), with kid profile switching and live status updates.
-- **Multi-Layer Explicit Content Safeguards**:
-  - **Catalog check** via iTunes Search API (`trackExplicitness`) & Deezer fallback.
-  - **Clean Edit matching**: surfaces official Clean / Radio Edit versions when an explicit track is searched.
-  - **Lyrics check** via LRCLIB before downloading (catches untagged explicit lyrics).
-  - **Custom blocklists**: parents can add extra blocked words and blocked artists.
-  - **YouTube safety scoring**: prefers `- Topic` / Official Audio channels, matches catalog duration, and rejects `18+` age-restricted or explicit-titled videos.
-  - **Three policy modes**:
-    - `Hybrid` *(default)*: Auto-downloads verified clean songs, auto-blocks explicit tracks, and sends unmatched/unverified requests to the PIN-protected **Parent Approval** queue.
-    - `Strict`: Every request requires Parent Approval; explicit tracks are blocked automatically.
-    - `Auto-Clean`: Only auto-downloads verified clean tracks; rejects explicit and unverified requests.
-- **Full Plex / Plexamp Metadata & Structure**:
-  - Outputs `.m4a` (AAC 256kbps) organized as `<Music Root>/<Album Artist>/<Album> (<Year>)/<Track> - <Title>.m4a`.
-  - Embeds title, artist, album artist, album, year, genre, track/disc numbers, clean rating atom (`rtng`), high-res cover art (`covr` + `cover.jpg`), MusicBrainz IDs, and lyrics (`©lyr` + `.lrc` synced sidecar).
-  - Triggers targeted Plex library scans automatically via the Plex HTTP API.
-- **Google Home Support (Google Keep + Cast TTS)**:
-  - **Voice requests via Google Keep**: Kids say *"Hey Google, add Shake It Off by Taylor Swift to my Music Requests list"* -> KidTune polls the Google Keep list, applies the exact same safety rules, and annotates/checks off items.
-  - **Spoken announcements via Google Cast**: Broadcasts completion, approval, or explicit-block messages back to your Google Home speakers on the LAN.
+- **Dual-Layer Remote Security (PocketVault Pattern)**
+  - **Cloudflare Access Zero Trust** RS256 JWKS verification (`CF_TEAM_DOMAIN` + `CF_AUD_TAG`) using one-time email codes, plus `AUTH_MODE=dev` for local LAN development.
+  - **Per-Family Parent PIN**: Kids use a desktop shortcut in Kid Mode without touching Parent Approvals, settings, or blocklists.
+  - **Multi-Family Isolation**: Invite multiple friends/families; each household gets its own kids, isolated library/sync state, custom blocklists, and parent approver, while Super-Admins manage global integrations across all households.
+- **Discovery Made for Kids & Parents**
+  - **Search by Title, Artist, Album, AND Lyrics** (powered by iTunes + Deezer + LRCLIB lyric search with matched lyric snippets).
+  - **Kid-Safe "Songs Like This" Suggestions** (Deezer Related Artists + Artist Top Tracks + iTunes + optional Last.fm, pre-filtered through the active kid's age & safety rules).
+  - **30-Second In-Browser Audio Previews** on search results, recommendations, and Parent Approvals.
+  - **Flagged Lyrics Inspector**: Parents can inspect full lyrics with matched profanity/blocked lines highlighted before approving, swapping to a Clean Edit, or declining.
+- **Per-Family Safety & Age Presets**
+  - Per-family modes: **Strict** (parent approves every song), **Hybrid** (auto-download verified clean, queue unverified), and **Auto-Clean**.
+  - Per-kid age presets: **Kid (G)**, **Tween (PG)**, **Teen (PG-13)**, and **Unrestricted**, plus custom blocked words/artists and Parent Override for false positives.
+- **Smart Hybrid Acquisition (Library → Lidarr `*arr` → `yt-dlp`) + Bulk Import**
+  - Checks your existing Plex/Lidarr `/music` library first to avoid duplicate downloads.
+  - Optional **Lidarr v1 API** integration (monitors only the requested album, falls back cleanly to `yt-dlp` on timeout or for Clean/Radio Edits).
+  - Outputs standard **44.1kHz CBR ID3v2.3 MP3s (up to 320kbps)** with **500×500 baseline JPEG cover art** in Plex-native folders and automatically transcodes/caches FLAC/M4A library files to MP3 on export without touching your Plex originals.
+  - **Parent Bulk Import**: paste song lists, YouTube playlists, or public Spotify playlists/albums, safety-preview them, and queue in one click.
+- **4-Way Offline MP3 Player Delivery**
+  1. **One-Click USB MP3 Player Sync** (Chrome/Edge File System Access API — pick the plugged-in USB MP3 player folder and auto-copy only new unsynced MP3s!).
+  2. **One-Click ZIP Downloads** ("Download New Songs" or "Download Full Library") + individual MP3 downloads, with per-track sync tracking.
+  3. **Built-In Read-Only Per-Family WebDAV** (`/webdav/<family-slug>/`) with per-family generated passwords for desktop drag-and-drop folder mapping.
+  4. **Shared Plex Music Library** with automatic targeted Plex library scans.
+  - Configurable FAT32-safe player folder layouts: **Flat (`Artist - Title.mp3`)**, **By Artist (`Artist/Title.mp3`)**, or **Plex Style (`Artist/Album (Year)/01 - Title.mp3`)** with optional `.lrc` lyrics toggle.
+- **Fully Customizable Parent Notifications**
+  - Per-family choice of **Daily Wrap-Up Digest Email** (configurable time & timezone), **Instant Email**, or **Off** via standard SMTP.
+  - Optional **Ready-to-Sync Email** when approved downloads finish.
+  - **Free PWA Web Push Notifications** (auto-generated VAPID keys — works on Android & iOS Home Screen PWAs without paying for SMS!).
+  - **Webhook Support** (`ntfy`, Discord, or Generic JSON) with independent toggles per event.
+- **Optional Google Home Support**: Inherited Google Keep & Google Cast TTS toggles (disabled by default in Super-Admin).
 
 ---
 
 ## Quick Start (Docker Compose)
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/TBKarnage/KidTune.git
-   cd KidTune
-   ```
-2. Copy the environment template:
+1. Copy `.env.example` to `.env` and fill in `HOST_MUSIC_PATH`, Cloudflare Access (`AUTH_MODE`, `CF_TEAM_DOMAIN`, `CF_AUD_TAG`, `ADMIN_EMAILS`), and optional SMTP/Lidarr/Plex settings:
    ```bash
    cp .env.example .env
    ```
-3. Edit `.env` and set:
-   - `PLEX_MUSIC_PATH`: host path to your Plex **Kids Music** folder (e.g. `/mnt/media/music/Kids`).
-   - `PUBLIC_BASE_URL`: your server's LAN IP and port (e.g. `http://192.168.1.50:8484`).
-   - `PARENT_PIN`: change from `1234` (or update it inside **Parent Mode** after first login).
-   - `PLEX_URL` and `PLEX_TOKEN`: optional in `.env` (can also be configured and tested inside **Parent Mode**).
-4. Start KidTune:
+2. Build and start PocketTunes:
    ```bash
    docker compose up -d --build
    ```
-5. Open `http://<SERVER_IP>:8484` in Safari on your kids' iPads, tap **Share** -> **Add to Home Screen**, and open **KidTune**!
-
----
-
-## Plex & Plexamp Setup for Kids
-
-1. In Plex Media Server, create a dedicated **Kids Music** library pointing to the same folder mounted as `/music` in KidTune.
-2. In the library's **Advanced** settings, enable **Prefer local metadata** (optional, recommended so embedded tags and cover art always match what you approved).
-3. Create a **Plex Managed User** for your kids in Plex Home and share **only** the **Kids Music** library with that profile.
-4. Sign into **Plexamp** on their iPads under that Managed User profile.
-
----
-
-## Google Home Setup
-
-Because Google retired custom Conversational Actions and arbitrary text webhooks in IFTTT, KidTune integrates with Google Home in two ways:
-
-### 1. Voice Requests via Google Keep List
-1. In the **Google Home** mobile app, verify Google Keep is enabled under **Settings -> Notes & lists**.
-2. Create a list named **`Music Requests`** in Google Keep.
-3. Obtain a Google Master Token using the included helper:
-   ```bash
-   docker compose exec kidtune python scripts/get_keep_token.py
-   ```
-4. Enter your Google email and Master Token in `.env` or **Parent Mode -> Safety & Integrations**, and enable Google Keep polling.
-5. Kids can now say:
-   > *"Hey Google, add Happy by Pharrell Williams to my Music Requests list"*
-
-### 2. Spoken Announcements on Google Home Speakers (Cast TTS)
-1. If running Docker on Linux and using automatic mDNS speaker discovery, uncomment `network_mode: host` in `docker-compose.yml` (and comment out `ports:`). Alternatively, enter your speakers' static LAN IP addresses in **Target Speakers**.
-2. Set `PUBLIC_BASE_URL` to `http://<YOUR_SERVER_LAN_IP>:8484` so speakers can stream the generated TTS MP3 audio.
-3. Enable **Broadcast voice announcements** in Parent Settings and click **Send Test Announcement**.
-
----
-
-## Project Structure
-
-```text
-KidTune/
-├── app/
-│   ├── auth.py                   # PIN hashing and signed Parent Mode session tokens
-│   ├── config.py                 # Environment configuration (pydantic-settings)
-│   ├── database.py               # SQLite persistence for requests, settings, and blocklists
-│   ├── main.py                   # FastAPI app, REST endpoints, and PWA routes
-│   ├── models.py                 # Pydantic schemas and enums
-│   ├── services/
-│   │   ├── catalog.py            # iTunes Search API & Deezer catalog matching
-│   │   ├── downloader.py         # Safe YouTube candidate scoring and yt-dlp download
-│   │   ├── google_cast.py        # Google Cast speaker discovery & TTS broadcast
-│   │   ├── google_keep.py        # Google Keep list polling & status annotation
-│   │   ├── http_client.py        # Shared async HTTP client helpers
-│   │   ├── lyrics.py             # LRCLIB plain & synced lyrics fetching
-│   │   ├── metadata.py           # MP4 tagging, cover art, .lrc sidecar & Plex folder layout
-│   │   ├── plex.py               # Plex Media Server library scan integration
-│   │   ├── request_pipeline.py   # End-to-end safety assessment & request routing
-│   │   ├── safety.py             # Explicit filtering, profanity checks, and policy rules
-│   │   └── worker.py             # Background download/tag/scan & Keep polling worker
-│   └── static/                   # iPad PWA frontend (HTML, CSS, JS, service worker, icons)
-├── scripts/
-│   └── get_keep_token.py         # Interactive helper to obtain a Google Keep Master Token
-├── tests/                        # Unit and E2E pytest test suite
-├── Dockerfile
-├── docker-compose.yml
-├── .env.example
-├── pyproject.toml
-└── requirements.txt
-```
+3. See the setup guides:
+   - [Cloudflare Tunnel & Access Setup](docs/CLOUDFLARE_ACCESS_SETUP.md)
+   - [Lidarr (`*arr`) + slskd + Soularr Setup](docs/LIDARR_SETUP.md) & [`docker-compose.media-arr.example.yml`](docker-compose.media-arr.example.yml)
 
 ---
 
 ## Local Development & Tests
-
-Make sure `ffmpeg` is installed on your system, then run:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pytest -v
-uvicorn app.main:app --reload --port 8484
+AUTH_MODE=dev uvicorn app.main:app --reload --port 8484
 ```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [SECURITY.md](SECURITY.md) for self-hosting security recommendations.
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).

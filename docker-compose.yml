@@ -1,11 +1,8 @@
 services:
-  kidtune:
+  pockettunes:
     build: .
-    container_name: kidtune
+    container_name: pockettunes
     restart: unless-stopped
-    # Note: Use `network_mode: host` on Linux if you enable Google Home Cast discovery (mDNS)
-    # and comment out `ports:` below. Otherwise `ports:` works cleanly for iPad + Plex + Keep.
-    # network_mode: host
     ports:
       - "${PORT:-8484}:8484"
     env_file:
@@ -15,5 +12,5 @@ services:
       - MUSIC_DIR=/music
     volumes:
       - ./data:/data/app
-      # Point PLEX_MUSIC_PATH in .env to your Plex Kids Music folder!
-      - ${PLEX_MUSIC_PATH:-./music}:/music
+      # Point HOST_MUSIC_PATH in .env to your shared Plex / Lidarr music library!
+      - ${HOST_MUSIC_PATH:-./music}:/music

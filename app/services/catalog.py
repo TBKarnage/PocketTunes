@@ -758,7 +758,7 @@ async def enrich_with_musicbrainz(
     if own_client:
         client = make_async_client(
             timeout=6.0,
-            headers={"User-Agent": "KidTune/1.1 (https://github.com/TBKarnage/KidTune)"},
+            headers={"User-Agent": "PocketTunes/2.0 (https://github.com/TBKarnage/PocketTunes)"},
         )
     try:
         async with _MB_RATE_LOCK:
@@ -792,3 +792,229 @@ async def enrich_with_musicbrainz(
     finally:
         if own_client:
             await client.aclose()
+
+
+async def search_tracks_by_lyrics(
+    query: str,
+    *,
+    limit: int = 10,
+    client: Optional[httpx.AsyncClient] = None,
+) -> list[CatalogTrack]:
+    """Search LRCLIB for lyric phrase matches and resolve hits to rich catalog tracks."""
+    from app.services.lyrics import search_by_lyrics
+
+    own_client = client is None
+    if own_client:
+        client = make_async_client(timeout=10.0)
+    try:
+        lyric_hits = await search_by_lyrics(query, limit=limit, client=client)
+        if not lyric_hits:
+            return []
+
+        sem = asyncio.Semaphore(5)
+
+        async def _resolve(hit):
+            async with sem:
+                cands = await search_catalog(
+                    f"{hit.artist} {hit.title}", limit=5, client=client
+                )
+                if cands:
+                    ranked = sorted(
+                        cands,
+                        key=lambda c: _score_candidate(hit.title, hit.artist, c),
+                        reverse=True,
+                    )
+                    best = ranked[0].model_copy(
+                        update={
+                            "lyric_snippet": hit.snippet,
+                            "matched_by_lyrics": True,
+                        }
+                    )
+                    return best
+                return CatalogTrack(
+                    provider="lrclib",
+                    title=hit.title,
+                    artist=hit.artist,
+                    album_artist=hit.artist,
+                    album=hit.album or f"{hit.title} - Single",
+                    duration_sec=hit.duration_sec,
+                    explicit_verdict=ExplicitVerdict.UNVERIFIED,
+                    lyric_snippet=hit.snippet,
+                    matched_by_lyrics=True,
+                )
+
+        resolved = await asyncio.gather(*(_resolve(h) for h in lyric_hits))
+        deduped: list[CatalogTrack] = []
+        seen: set[tuple[str, str]] = set()
+        for track in resolved:
+            key = (normalize_music_text(track.artist), normalize_music_text(track.title))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(track)
+        return _attach_clean_alternatives(deduped)[:limit]
+    finally:
+        if own_client:
+            await client.aclose()
+
+
+async def _fetch_lastfm_similar(
+    artist: str,
+    title: str,
+    api_key: str,
+    client: httpx.AsyncClient,
+    limit: int = 10,
+) -> list[tuple[str, str, str]]:
+    if not api_key or not artist or not title:
+        return []
+    try:
+        resp = await client.get(
+            "https://ws.audioscrobbler.com/2.0/",
+            params={
+                "method": "track.getsimilar",
+                "artist": artist,
+                "track": title,
+                "api_key": api_key,
+                "format": "json",
+                "limit": limit,
+            },
+        )
+        if resp.status_code != 200:
+            return []
+        raw_tracks = (resp.json().get("similartracks") or {}).get("track") or []
+        results: list[tuple[str, str, str]] = []
+        for item in raw_tracks:
+            t_name = str(item.get("name") or "").strip()
+            a_obj = item.get("artist") or {}
+            a_name = str(a_obj.get("name") if isinstance(a_obj, dict) else a_obj or "").strip()
+            if t_name and a_name:
+                results.append((a_name, t_name, f"Similar vibe to {title}"))
+        return results
+    except Exception as exc:
+        logger.debug("Last.fm similar lookup failed: %s", exc)
+        return []
+
+
+async def get_similar_tracks(
+    *,
+    artist: str,
+    title: str = "",
+    genre: str = "",
+    lastfm_api_key: str = "",
+    limit: int = 12,
+    client: Optional[httpx.AsyncClient] = None,
+) -> list[CatalogTrack]:
+    """Recommend similar tracks using Last.fm (optional), Deezer related artists, and iTunes."""
+    seed_artist_norm = normalize_music_text(artist)
+    seed_title_norm = normalize_music_text(title)
+    collected: list[CatalogTrack] = []
+    seen: set[tuple[str, str]] = set()
+    if seed_artist_norm and seed_title_norm:
+        seen.add((seed_artist_norm, seed_title_norm))
+
+    def _add_track(track: CatalogTrack, reason: str) -> None:
+        key = (normalize_music_text(track.artist), normalize_music_text(track.title))
+        if not key[0] or not key[1] or key in seen:
+            return
+        seen.add(key)
+        collected.append(track.model_copy(update={"recommendation_reason": reason}))
+
+    own_client = client is None
+    if own_client:
+        client = make_async_client(timeout=10.0)
+    try:
+        # 1. Optional Last.fm track similarity resolved via catalog
+        if lastfm_api_key and artist and title:
+            lfm_pairs = await _fetch_lastfm_similar(
+                artist, title, lastfm_api_key, client, limit=8
+            )
+            sem = asyncio.Semaphore(4)
+
+            async def _resolve_lfm(a_name: str, t_name: str, reason: str):
+                async with sem:
+                    found = await search_catalog(f"{a_name} {t_name}", limit=3, client=client)
+                    if found:
+                        return found[0], reason
+                    return None
+
+            resolved_lfm = await asyncio.gather(
+                *(_resolve_lfm(a, t, r) for a, t, r in lfm_pairs)
+            )
+            for item in resolved_lfm:
+                if item:
+                    _add_track(item[0], item[1])
+
+        # 2. Deezer artist lookup -> related artists top tracks + same artist top tracks
+        if artist and len(collected) < limit:
+            try:
+                dz_artist_resp = await client.get(
+                    "https://api.deezer.com/search/artist",
+                    params={"q": artist, "limit": 3},
+                )
+                dz_artists = (dz_artist_resp.json().get("data") or []) if dz_artist_resp.status_code == 200 else []
+                if dz_artists:
+                    artist_id = dz_artists[0].get("id")
+                    artist_name = dz_artists[0].get("name") or artist
+                    rel_resp, top_resp = await asyncio.gather(
+                        client.get(f"https://api.deezer.com/artist/{artist_id}/related", params={"limit": 6}),
+                        client.get(f"https://api.deezer.com/artist/{artist_id}/top", params={"limit": 6}),
+                    )
+                    related_artists = (
+                        (rel_resp.json().get("data") or []) if rel_resp.status_code == 200 else []
+                    )
+                    top_tracks = (
+                        (top_resp.json().get("data") or []) if top_resp.status_code == 200 else []
+                    )
+
+                    # Grab 2 top tracks from each related artist
+                    async def _rel_top(rel_a: dict):
+                        rid = rel_a.get("id")
+                        rname = rel_a.get("name") or ""
+                        if not rid:
+                            return []
+                        try:
+                            r = await client.get(
+                                f"https://api.deezer.com/artist/{rid}/top",
+                                params={"limit": 3},
+                            )
+                            if r.status_code != 200:
+                                return []
+                            out = []
+                            for raw in (r.json().get("data") or [])[:2]:
+                                parsed = _parse_deezer_item(raw)
+                                if parsed:
+                                    out.append((parsed, f"Similar to {artist_name}"))
+                            return out
+                        except Exception:
+                            return []
+
+                    rel_batches = await asyncio.gather(*(_rel_top(ra) for ra in related_artists[:5]))
+                    for batch in rel_batches:
+                        for tr, reason in batch:
+                            _add_track(tr, reason)
+
+                    for raw in top_tracks:
+                        parsed = _parse_deezer_item(raw)
+                        if parsed:
+                            _add_track(parsed, f"More by {artist_name}")
+            except Exception as exc:
+                logger.debug("Deezer recommendations failed for %r: %s", artist, exc)
+
+        # 3. iTunes fallback (same artist / genre) so kids/soundtrack queries always get suggestions
+        if len(collected) < limit:
+            fallback_query = artist or genre or title
+            if fallback_query:
+                itunes_more = await search_itunes(fallback_query, limit=12, client=client)
+                for tr in itunes_more:
+                    reason = (
+                        f"More by {tr.artist}"
+                        if normalize_music_text(tr.artist) == seed_artist_norm
+                        else f"Popular in {tr.genre or 'similar music'}"
+                    )
+                    _add_track(tr, reason)
+
+        return _attach_clean_alternatives(collected)[:limit]
+    finally:
+        if own_client:
+            await client.aclose()
+

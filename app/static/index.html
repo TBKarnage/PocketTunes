@@ -1,436 +1,609 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>KidTune — Family Music Requests for Plex</title>
-  <meta name="description" content="A kid-friendly iPad app to request clean music and albums for Plex and Plexamp with automatic explicit-content filtering and full metadata tagging." />
-
-  <!-- iPadOS / iOS PWA Support -->
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#6366f1" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="KidTune" />
-  <meta name="theme-color" content="#E1E5EC" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>PocketTunes — Family Music &amp; MP3 Sync</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
-
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
-  <!-- Ambient drifting album covers from downloaded tracks -->
-  <div id="floating-covers-layer" class="floating-covers-layer" aria-hidden="true"></div>
+  <div id="toastStack" class="toast-stack"></div>
 
-  <div class="app-shell">
+  <!-- Auth / Cloudflare Access Required Screen -->
+  <div id="authGate" class="main-wrap hidden">
+    <div class="card" style="max-width:560px;margin:70px auto;text-align:center;">
+      <div class="brand-mark" style="margin:0 auto 14px;width:54px;height:54px;font-size:26px;">♫</div>
+      <h1 id="authGateTitle" style="margin:0 0 10px;">Cloudflare Access Required</h1>
+      <p id="authGateMessage" class="muted" style="font-size:15px;line-height:1.55;">
+        Sign in with your approved email code to open PocketTunes.
+      </p>
+      <div style="margin-top:20px;">
+        <button class="btn btn-primary" onclick="window.location.reload()">Retry Sign-In</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div id="appShell" class="hidden">
     <header class="topbar">
-      <div class="brand">
-        <img src="/static/icons/icon-192.png" alt="KidTune app icon" class="brand-icon" width="44" height="44" />
-        <div>
-          <span class="brand-name">KidTune</span>
-          <span class="brand-sub">Plexamp Jukebox</span>
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark">♫</div>
+          <div>
+            <div class="brand-title" id="appTitle">PocketTunes</div>
+            <div class="brand-sub" id="familySubtitle">Family Music Portal</div>
+          </div>
+          <span id="devModeBadge" class="dev-badge hidden">Local Dev Mode</span>
+        </div>
+
+        <div class="topbar-controls">
+          <select id="familySwitcher" class="pill-select hidden" title="Switch Family"></select>
+          <select id="kidSwitcher" class="pill-select" title="Active Kid Profile"></select>
+          <button id="parentQuickBtn" class="btn btn-sm" title="Parent Mode">🔒 Parent</button>
         </div>
       </div>
 
-      <div class="topbar-controls">
-        <div class="profile-switcher" id="profile-switcher" role="group" aria-label="Who is requesting"></div>
-        <button id="parent-mode-btn" class="btn btn-secondary btn-compact" type="button">
-          <span id="parent-mode-label">Parent Mode</span>
-          <span id="pending-badge" class="count-badge hidden">0</span>
-        </button>
-      </div>
+      <nav class="nav-tabs" id="mainNav">
+        <button class="nav-tab active" data-tab="discover">🔍 Discover</button>
+        <button class="nav-tab" data-tab="library">🎵 My Music <span id="navLibraryCount" class="badge-count hidden">0</span></button>
+        <button class="nav-tab" data-tab="sync">🎧 MP3 Sync <span id="navSyncCount" class="badge-count cyan hidden">0</span></button>
+        <button class="nav-tab" data-tab="parent">🛡️ Parent Mode <span id="navPendingCount" class="badge-count amber hidden">0</span></button>
+        <button class="nav-tab hidden" id="navAdminTab" data-tab="admin">⚙️ Super Admin</button>
+      </nav>
     </header>
 
-    <main id="kid-view" class="main-content">
-      <section class="search-stage" aria-labelledby="hero-heading">
-        <div class="search-stage-head">
-          <div class="hero-copy">
-            <h1 id="hero-heading">Find music for Plexamp</h1>
-            <p id="hero-subtitle">Search any song or full album. Clean tracks go straight to your Plex music library with album art and lyrics.</p>
-          </div>
-          <div class="mode-switcher" id="kid-search-mode" role="tablist" aria-label="Search type">
-            <button class="mode-pill active" data-mode="songs" type="button" role="tab" aria-selected="true">Songs</button>
-            <button class="mode-pill" data-mode="albums" type="button" role="tab" aria-selected="false">Albums</button>
-          </div>
-        </div>
-
-        <form id="search-form" class="search-bar" autocomplete="off">
-          <label for="search-input" class="sr-only">Search song, album, or artist</label>
-          <input
-            id="search-input"
-            type="search"
-            placeholder="Try “Shake It Off” or “Encanto”..."
-            enterkeyhint="search"
-            required
-          />
-          <button id="clear-search-btn" class="btn-icon hidden" type="button" aria-label="Clear search">&times;</button>
-          <button id="search-submit-btn" class="btn btn-primary" type="submit">Search</button>
-        </form>
-
-        <p id="voice-hint" class="voice-hint hidden"></p>
-      </section>
-
-      <section id="results-section" class="content-section hidden" aria-labelledby="results-heading">
-        <div class="section-header">
-          <h2 id="results-heading">Search Results</h2>
-          <span id="results-meta" class="section-meta"></span>
-        </div>
-        <div id="results-grid" class="results-grid"></div>
-        <div id="custom-request-banner" class="custom-banner hidden"></div>
-      </section>
-
-      <section class="content-section" aria-labelledby="queue-heading">
-        <div class="section-header">
-          <div>
-            <h2 id="queue-heading">Song Requests</h2>
-            <p class="section-sub">Live download and Plex import progress</p>
-          </div>
-          <div class="requests-toolbar">
-            <div class="filter-tabs" role="tablist" aria-label="Filter requests">
-              <button class="filter-tab active" data-filter="all" type="button">All</button>
-              <button class="filter-tab" data-filter="mine" type="button">My Picks</button>
-              <button class="filter-tab" data-filter="completed" type="button">In Plex</button>
-            </div>
+    <main class="main-wrap">
+      <!-- TAB 1: DISCOVER -->
+      <section id="tab-discover">
+        <div class="card">
+          <form id="searchForm" class="search-box">
+            <input
+              id="searchInput"
+              class="search-input"
+              type="text"
+              placeholder="Search by song name, artist, album, or even lyrics you remember..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary" id="searchSubmitBtn">Search</button>
+          </form>
+          <div class="mode-pills" id="searchModePills">
+            <button type="button" class="mode-pill active" data-mode="all">✨ Smart (Songs + Lyrics)</button>
+            <button type="button" class="mode-pill" data-mode="tracks">🎵 Songs &amp; Artists</button>
+            <button type="button" class="mode-pill" data-mode="lyrics">📝 Search by Lyrics</button>
+            <button type="button" class="mode-pill" data-mode="albums">💿 Albums</button>
           </div>
         </div>
-        <div id="requests-list" class="requests-list"></div>
-      </section>
-    </main>
 
-    <main id="parent-view" class="main-content hidden" aria-labelledby="parent-heading">
-      <section class="parent-header-card">
-        <div>
-          <h1 id="parent-heading">Parent Controls</h1>
-          <p>Review flagged songs, search &amp; download separately from the kids' list, manage queues, and configure Plex &amp; safety rules.</p>
-        </div>
-        <div class="parent-header-actions">
-          <button id="back-to-kids-btn" class="btn btn-secondary" type="button">Back to Kid View</button>
-          <button id="parent-logout-btn" class="btn btn-ghost" type="button">Lock Parent Mode</button>
-        </div>
-      </section>
+        <div id="searchStatus" class="muted" style="margin:0 4px 12px;"></div>
+        <div id="searchResults" class="track-grid"></div>
 
-      <div id="default-pin-warning" class="alert-banner hidden">
-        Default Parent PIN (<code>1234</code>) is still active. Change it in Security below so kids can't unlock Parent Mode.
-      </div>
-
-      <nav class="parent-tabs" aria-label="Parent sections">
-        <button class="parent-tab active" data-tab="approvals" type="button">
-          Approvals <span id="tab-pending-count" class="tab-count">0</span>
-        </button>
-        <button class="parent-tab" data-tab="manual" type="button">
-          Search &amp; Download <span id="tab-parent-dl-count" class="tab-count hidden">0</span>
-        </button>
-        <button class="parent-tab" data-tab="queues" type="button">
-          Queues &amp; Cleanup
-        </button>
-        <button class="parent-tab" data-tab="settings" type="button">Safety &amp; Integrations</button>
-      </nav>
-
-      <section id="tab-approvals" class="parent-panel">
-        <div id="approvals-list" class="approvals-list"></div>
-      </section>
-
-      <section id="tab-manual" class="parent-panel hidden">
-        <div class="panel-card parent-search-stage">
-          <div class="search-stage-head">
+        <!-- Similar Songs Recommendations Section -->
+        <div id="recsSection" class="card hidden" style="margin-top:20px;">
+          <div class="card-header">
             <div>
-              <h2>Parent Music Search &amp; Downloads</h2>
-              <p class="section-sub">Search songs or full albums with full parent privileges, or queue a direct URL. Downloads stay private to this tab.</p>
+              <h2 class="card-title" id="recsTitle">✨ Songs Like This</h2>
+              <div class="muted" id="recsSubtitle">Kid-safe recommendations filtered for your profile</div>
             </div>
-            <div class="mode-switcher" id="parent-search-mode" role="tablist" aria-label="Parent search mode">
-              <button class="mode-pill active" data-mode="songs" type="button" role="tab" aria-selected="true">Songs</button>
-              <button class="mode-pill" data-mode="albums" type="button" role="tab" aria-selected="false">Albums</button>
-              <button class="mode-pill" data-mode="direct" type="button" role="tab" aria-selected="false">Direct URL</button>
+            <button class="btn btn-sm" id="closeRecsBtn">Hide</button>
+          </div>
+          <div id="recsResults" class="track-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MY MUSIC & REQUEST QUEUE -->
+      <section id="tab-library" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">My Music &amp; Requests</h2>
+              <div class="muted">Track approvals, live downloads, and songs ready for your MP3 player.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="libraryStatusFilter" class="pill-select">
+                <option value="">All Statuses</option>
+                <option value="completed">Ready / Completed</option>
+                <option value="pending_approval">Waiting for Parent</option>
+                <option value="queued">Queued / Downloading</option>
+                <option value="blocked">Blocked / Declined</option>
+              </select>
+              <button class="btn btn-sm" id="refreshLibraryBtn">↻ Refresh</button>
             </div>
           </div>
+          <div id="libraryList"></div>
+        </div>
+      </section>
 
-          <div id="parent-search-panel">
-            <form id="parent-search-form" class="search-bar" autocomplete="off">
-              <label for="parent-search-input" class="sr-only">Parent song or album search</label>
-              <input
-                id="parent-search-input"
-                type="search"
-                placeholder="Search any song or artist to download..."
-                enterkeyhint="search"
-                required
-              />
-              <button id="parent-clear-search-btn" class="btn-icon hidden" type="button" aria-label="Clear parent search">&times;</button>
-              <button id="parent-search-submit-btn" class="btn btn-primary" type="submit">Search</button>
-            </form>
-
-            <div id="parent-results-section" class="parent-results-wrap hidden">
-              <div class="section-header">
-                <h3 id="parent-results-heading">Search Results</h3>
-                <span id="parent-results-meta" class="section-meta"></span>
-              </div>
-              <div id="parent-results-grid" class="results-grid"></div>
+      <!-- TAB 3: OFFLINE MP3 PLAYER SYNC -->
+      <section id="tab-sync" class="hidden">
+        <div class="sync-hero">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div>
+              <h2 class="card-title" style="font-size:21px;">🎧 Offline MP3 Player Sync</h2>
+              <div class="muted" id="syncHeroSummary">Loading ready tracks...</div>
             </div>
+            <select id="syncKidFilter" class="pill-select"></select>
           </div>
 
-          <div id="parent-direct-panel" class="hidden">
-            <form id="parent-direct-form" class="form-grid parent-direct-form">
-              <div class="form-field">
-                <label for="direct-query">Song Title / Search Query</label>
-                <input id="direct-query" type="text" placeholder="e.g., Golden Hour by JVKE" required />
-              </div>
-              <div class="form-field">
-                <label for="direct-url">Optional Direct Video URL</label>
-                <input id="direct-url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
-              </div>
-              <div class="form-field">
-                <label for="direct-requester">Label / Requested By</label>
-                <input id="direct-requester" type="text" value="Parent" />
-              </div>
-              <div class="form-field form-checkbox direct-override-field">
-                <input id="direct-override-explicit" type="checkbox" checked />
-                <label for="direct-override-explicit">Allow explicit override for this parent download</label>
-              </div>
-              <div class="form-actions form-span-2">
-                <button id="direct-submit-btn" class="btn btn-primary" type="submit">Queue Parent Download</button>
-              </div>
-            </form>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;">
+            <button class="btn btn-cyan" id="usbSyncNewBtn">🔌 Sync New Songs to USB MP3 Player</button>
+            <button class="btn btn-primary" id="zipDownloadNewBtn">📦 Download New Songs (ZIP)</button>
+            <button class="btn" id="zipDownloadAllBtn">📦 Download Full Library (ZIP)</button>
+            <button class="btn btn-green" id="markAllSyncedBtn">✓ Mark New as Synced</button>
+            <button class="btn btn-sm" id="resetSyncBtn">↺ Reset Sync Status</button>
+          </div>
+
+          <div id="usbSyncHint" class="muted" style="margin-top:10px;">
+            Plug in the MP3 player over USB in Chrome or Edge to copy only new songs straight onto the device folder in one click.
+          </div>
+
+          <div id="usbProgressWrap" class="hidden" style="margin-top:14px;">
+            <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;">
+              <span id="usbProgressLabel">Preparing sync...</span>
+              <span id="usbProgressPct">0%</span>
+            </div>
+            <div class="progress-track"><div id="usbProgressFill" class="progress-fill"></div></div>
           </div>
         </div>
 
-        <section class="content-section parent-downloads-section" aria-labelledby="parent-downloads-heading">
-          <div class="section-header">
+        <div class="card">
+          <div class="card-header">
             <div>
-              <h2 id="parent-downloads-heading">Parent Downloads</h2>
-              <p class="section-sub">Separate from the kids' Song Requests queue</p>
+              <h3 class="card-title">Ready MP3 Files</h3>
+              <div class="muted" id="syncLayoutInfo"></div>
             </div>
-            <div class="requests-toolbar">
-              <div class="filter-tabs" role="tablist" aria-label="Filter parent downloads">
-                <button class="parent-dl-filter-tab filter-tab active" data-filter="all" type="button">All</button>
-                <button class="parent-dl-filter-tab filter-tab" data-filter="active" type="button">Active</button>
-                <button class="parent-dl-filter-tab filter-tab" data-filter="completed" type="button">In Plex</button>
+            <label class="check-row" style="padding:0;">
+              <input type="checkbox" id="syncUnsyncedOnlyToggle" checked />
+              <span>Show only unsynced songs</span>
+            </label>
+          </div>
+          <div id="syncManifestList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: PARENT MODE -->
+      <section id="tab-parent" class="hidden">
+        <div id="parentLockCard" class="card" style="max-width:440px;margin:24px auto;text-align:center;">
+          <h2 class="card-title" style="margin-bottom:8px;">🔒 Parent Mode</h2>
+          <p class="muted">Enter your household Parent PIN to approve songs, bulk import playlists, or adjust safety &amp; notification settings.</p>
+          <form id="parentPinForm" style="display:flex;gap:8px;justify-content:center;margin-top:16px;">
+            <input id="parentPinInput" type="password" inputmode="numeric" placeholder="Parent PIN" class="search-input" style="max-width:190px;text-align:center;" required />
+            <button type="submit" class="btn btn-primary">Unlock</button>
+          </form>
+        </div>
+
+        <div id="parentPanel" class="hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">🛡️ Parent Controls</h2>
+                <div class="muted" id="parentPinWarning"></div>
               </div>
-              <div class="cleanup-menu-wrap">
-                <button id="parent-cleanup-btn" class="btn btn-secondary btn-small" type="button" aria-expanded="false" aria-controls="parent-cleanup-menu">
-                  Clean Up
-                </button>
-                <div id="parent-cleanup-menu" class="cleanup-popover hidden" role="menu">
-                  <button class="parent-cleanup-option cleanup-option" data-cleanup="completed" type="button" role="menuitem">Clear completed</button>
-                  <button class="parent-cleanup-option cleanup-option" data-cleanup="errors" type="button" role="menuitem">Clear failed &amp; declined</button>
-                  <button class="parent-cleanup-option cleanup-option cleanup-option-strong" data-cleanup="finished" type="button" role="menuitem">Clear all finished</button>
-                  <p class="cleanup-note">Only clears Parent Downloads history.</p>
+              <button class="btn btn-sm" id="parentLockBtn">🔒 Lock Parent Mode</button>
+            </div>
+
+            <div class="subtabs" id="parentSubtabs">
+              <button class="subtab active" data-subtab="approvals">✅ Approvals <span id="subtabPendingCount" class="badge-count amber hidden">0</span></button>
+              <button class="subtab" data-subtab="bulk">📋 Bulk Import</button>
+              <button class="subtab" data-subtab="safety">👶 Safety &amp; Kids</button>
+              <button class="subtab" data-subtab="export">🎧 MP3 &amp; WebDAV</button>
+              <button class="subtab" data-subtab="notifications">🔔 Notifications</button>
+            </div>
+
+            <!-- Parent Subtab: Approvals -->
+            <div id="psub-approvals">
+              <div class="card-header">
+                <span class="muted">Inspect flagged lyrics, listen to 30s previews, swap to clean edits, or approve/decline.</span>
+                <label class="check-row" style="padding:0;">
+                  <input type="checkbox" id="showBlockedToggle" />
+                  <span>Include auto-blocked tracks (for override)</span>
+                </label>
+              </div>
+              <div id="approvalsList"></div>
+            </div>
+
+            <!-- Parent Subtab: Bulk Import -->
+            <div id="psub-bulk" class="hidden">
+              <p class="muted" style="margin-top:0;">
+                Paste a list of songs (<code>Artist - Song</code> or <code>Song by Artist</code>, one per line), a YouTube playlist URL, or a public Spotify playlist/album URL.
+              </p>
+              <div class="form-grid" style="margin-bottom:12px;">
+                <div class="field">
+                  <label>Assign to Kid Profile</label>
+                  <select id="bulkKidSelect"></select>
+                </div>
+                <div class="field">
+                  <label>Max Tracks to Parse</label>
+                  <input id="bulkMaxItems" type="number" min="1" max="100" value="40" />
                 </div>
               </div>
+              <div class="field">
+                <label>Song List or Playlist URL</label>
+                <textarea id="bulkRawText" rows="6" placeholder="Taylor Swift - Shake It Off&#10;Pharrell Williams - Happy&#10;https://www.youtube.com/playlist?list=..."></textarea>
+              </div>
+              <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn btn-primary" id="bulkPreviewBtn">🔍 Match &amp; Safety Check</button>
+                <button class="btn btn-green hidden" id="bulkCommitBtn">⬇️ Queue All Matched Safe Songs</button>
+              </div>
+              <div id="bulkPreviewResults" style="margin-top:14px;"></div>
             </div>
-          </div>
-          <div id="parent-downloads-list" class="requests-list"></div>
-        </section>
-      </section>
 
-      <section id="tab-queues" class="parent-panel hidden">
-        <div class="panel-card queue-manager-card">
-          <div class="search-stage-head">
-            <div>
-              <h2>Queue Manager &amp; Cleanup</h2>
-              <p class="section-sub">Switch between the kids' Song Requests queue and Parent Downloads to retry, remove, or clean up finished items. Music in Plex is never deleted.</p>
-            </div>
-            <div class="mode-switcher" id="parent-queue-switch" role="tablist" aria-label="Select queue">
-              <button class="mode-pill active" data-queue="kid" type="button" role="tab" aria-selected="true">Kid Song Requests</button>
-              <button class="mode-pill" data-queue="parent" type="button" role="tab" aria-selected="false">Parent Downloads</button>
-            </div>
-          </div>
+            <!-- Parent Subtab: Safety & Kids -->
+            <div id="psub-safety" class="hidden">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Family Approval Mode</label>
+                  <select id="famPolicyMode">
+                    <option value="strict">Strict (Parent approves every song)</option>
+                    <option value="hybrid">Hybrid (Auto-download clean, queue unverified)</option>
+                    <option value="auto_clean">Auto-Clean (Verified clean only, block rest)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Default Age Preset</label>
+                  <select id="famAgeTier">
+                    <option value="kid">Kid (G — Strictest lyrics filter)</option>
+                    <option value="tween">Tween (PG — Standard family filter)</option>
+                    <option value="teen">Teen (PG-13 — Hard explicit blocked)</option>
+                    <option value="unrestricted">Unrestricted (Manual/no auto-block)</option>
+                  </select>
+                </div>
+              </div>
+              <label class="check-row" style="margin-top:8px;">
+                <input type="checkbox" id="famAutoSubClean" />
+                <span>Automatically swap explicit songs to official Clean / Radio Edit when available</span>
+              </label>
+              <div class="form-grid" style="margin-top:8px;">
+                <div class="field">
+                  <label>Custom Blocked Words (comma separated)</label>
+                  <input id="famBlockedWords" type="text" placeholder="e.g. scaryword, badword" />
+                </div>
+                <div class="field">
+                  <label>Custom Blocked Artists (comma separated)</label>
+                  <input id="famBlockedArtists" type="text" placeholder="e.g. Artist Name" />
+                </div>
+              </div>
+              <div style="margin-top:12px;">
+                <button class="btn btn-primary" id="saveSafetyBtn">Save Safety Rules</button>
+              </div>
 
-          <div class="section-header queue-manager-toolbar">
-            <div class="filter-tabs" role="tablist" aria-label="Filter selected queue">
-              <button class="queue-mgr-filter-tab filter-tab active" data-filter="all" type="button">All</button>
-              <button class="queue-mgr-filter-tab filter-tab" data-filter="active" type="button">Active</button>
-              <button class="queue-mgr-filter-tab filter-tab" data-filter="completed" type="button">In Plex</button>
-              <button class="queue-mgr-filter-tab filter-tab" data-filter="errors" type="button">Blocked / Failed</button>
+              <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+              <h3 style="margin:0 0 10px;">Kid Profiles</h3>
+              <div id="kidsManagerList"></div>
+              <form id="addKidForm" class="form-grid" style="margin-top:12px;align-items:end;">
+                <div class="field">
+                  <label>New Kid Name</label>
+                  <input id="newKidName" type="text" placeholder="e.g. Dax" required />
+                </div>
+                <div class="field">
+                  <label>Age Preset</label>
+                  <select id="newKidAge">
+                    <option value="kid">Kid (G)</option>
+                    <option value="tween">Tween (PG)</option>
+                    <option value="teen">Teen (PG-13)</option>
+                    <option value="unrestricted">Unrestricted</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>MP3 Folder Layout Override</label>
+                  <select id="newKidLayout">
+                    <option value="">Use Family Default</option>
+                    <option value="flat">Flat (Artist - Title.mp3)</option>
+                    <option value="artist">By Artist (Artist/Title.mp3)</option>
+                    <option value="plex">Plex Style (Artist/Album/Track.mp3)</option>
+                  </select>
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-green">+ Add Kid</button>
+                </div>
+              </form>
+
+              <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+              <h3 style="margin:0 0 10px;">Change Household Parent PIN</h3>
+              <form id="changePinForm" class="form-grid" style="align-items:end;">
+                <div class="field">
+                  <label>Current PIN</label>
+                  <input id="curPinInput" type="password" inputmode="numeric" required />
+                </div>
+                <div class="field">
+                  <label>New PIN (4+ digits)</label>
+                  <input id="newPinInput" type="password" inputmode="numeric" minlength="4" required />
+                </div>
+                <div>
+                  <button type="submit" class="btn">Update PIN</button>
+                </div>
+              </form>
             </div>
-            <div class="cleanup-menu-wrap">
-              <button id="queue-mgr-cleanup-btn" class="btn btn-secondary btn-small" type="button" aria-expanded="false" aria-controls="queue-mgr-cleanup-menu">
-                Clean Up Queue
-              </button>
-              <div id="queue-mgr-cleanup-menu" class="cleanup-popover hidden" role="menu">
-                <button class="queue-mgr-cleanup-option cleanup-option" data-cleanup="completed" type="button" role="menuitem">Clear “In Plex” songs</button>
-                <button class="queue-mgr-cleanup-option cleanup-option" data-cleanup="errors" type="button" role="menuitem">Clear blocked &amp; failed</button>
-                <button class="queue-mgr-cleanup-option cleanup-option cleanup-option-strong" data-cleanup="finished" type="button" role="menuitem">Clear all finished</button>
-                <p class="cleanup-note">Only clears items from the selected queue — downloaded music stays in Plex.</p>
+
+            <!-- Parent Subtab: MP3 & WebDAV -->
+            <div id="psub-export" class="hidden">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Default MP3 Player Folder Layout</label>
+                  <select id="famExportLayout">
+                    <option value="flat">Flat — Artist - Title.mp3 (Best for simple MP3 players)</option>
+                    <option value="artist">By Artist — Artist/Title.mp3</option>
+                    <option value="plex">Plex Style — Artist/Album (Year)/01 - Title.mp3</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>MP3 Audio Bitrate (CBR)</label>
+                  <select id="famMp3Bitrate">
+                    <option value="320">320 kbps (Highest Quality)</option>
+                    <option value="256">256 kbps (Balanced)</option>
+                    <option value="192">192 kbps (Compact / More Songs)</option>
+                  </select>
+                </div>
+              </div>
+              <label class="check-row" style="margin-top:8px;">
+                <input type="checkbox" id="famIncludeLrc" />
+                <span>Include synced <code>.lrc</code> lyrics files on export/sync (enable if your MP3 player supports lyrics display)</span>
+              </label>
+              <div style="margin-top:10px;">
+                <button class="btn btn-primary" id="saveExportPrefsBtn">Save MP3 Preferences</button>
+              </div>
+
+              <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+              <h3 style="margin:0 0 6px;">📁 Desktop Drag-and-Drop Folder (Read-Only WebDAV)</h3>
+              <p class="muted" style="margin-top:0;">
+                Mount a read-only folder on Windows Explorer or macOS Finder containing only your family's approved MP3s.
+              </p>
+              <label class="check-row">
+                <input type="checkbox" id="famWebdavEnabled" />
+                <span>Enable Read-Only WebDAV Folder for this family</span>
+              </label>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
+                <button class="btn btn-cyan" id="rotateWebdavBtn">🔑 Generate / Rotate WebDAV Password</button>
+              </div>
+              <div id="webdavCredsBox" class="hidden" style="margin-top:14px;">
+                <div class="code-box" id="webdavCredsText"></div>
+                <p class="muted" style="margin-top:6px;">Save this password now — it is hashed on the server and won't be shown again.</p>
+              </div>
+            </div>
+
+            <!-- Parent Subtab: Notifications -->
+            <div id="psub-notifications" class="hidden">
+              <div class="form-grid">
+                <div class="field">
+                  <label>Approval Request Emails</label>
+                  <select id="notifApprovalMode">
+                    <option value="daily_digest">Daily Wrap-Up Digest Email</option>
+                    <option value="instant">Instant Email on Every Request</option>
+                    <option value="off">Off (Check in app only)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Daily Wrap-Up Time (24h HH:MM)</label>
+                  <input id="notifDigestTime" type="time" value="19:00" />
+                </div>
+                <div class="field">
+                  <label>Timezone</label>
+                  <input id="notifDigestTz" type="text" value="America/Los_Angeles" placeholder="America/Los_Angeles" />
+                </div>
+              </div>
+              <div class="field" style="margin-top:12px;">
+                <label>Notification Email Recipients (comma separated)</label>
+                <input id="notifEmailRecipients" type="text" placeholder="parent@example.com" />
+              </div>
+              <label class="check-row" style="margin-top:8px;">
+                <input type="checkbox" id="notifReadyEmail" />
+                <span>Email me when newly approved songs finish downloading and are ready to sync</span>
+              </label>
+
+              <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
+
+              <h4 style="margin:0 0 8px;">📱 Free Phone / Browser Push Notifications (PWA Web Push)</h4>
+              <label class="check-row"><input type="checkbox" id="notifWebPushEnabled" /> <span>Enable Web Push notifications</span></label>
+              <label class="check-row"><input type="checkbox" id="notifWebPushPending" /> <span>Push when a song needs Parent Approval</span></label>
+              <label class="check-row"><input type="checkbox" id="notifWebPushReady" /> <span>Push when a song is ready for the MP3 player</span></label>
+              <button type="button" class="btn btn-sm btn-cyan" id="enableWebPushBtn" style="margin-top:4px;">🔔 Subscribe This Device to Push Alerts</button>
+
+              <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
+
+              <h4 style="margin:0 0 8px;">🪝 Optional Webhook (ntfy / Discord / Custom)</h4>
+              <div class="form-grid">
+                <div class="field">
+                  <label>Webhook Provider</label>
+                  <select id="notifWebhookType">
+                    <option value="none">Disabled</option>
+                    <option value="ntfy">ntfy (ntfy.sh or self-hosted)</option>
+                    <option value="discord">Discord Webhook</option>
+                    <option value="generic">Generic JSON POST</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Webhook URL</label>
+                  <input id="notifWebhookUrl" type="url" placeholder="https://ntfy.sh/my-secret-topic" />
+                </div>
+              </div>
+              <label class="check-row"><input type="checkbox" id="notifWebhookPending" /> <span>Send webhook on pending approval</span></label>
+              <label class="check-row"><input type="checkbox" id="notifWebhookReady" /> <span>Send webhook when song is ready to sync</span></label>
+
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+                <button class="btn btn-primary" id="saveNotifBtn">Save Notification Settings</button>
+                <button class="btn btn-sm" id="testEmailBtn">✉️ Send Test Email</button>
+                <button class="btn btn-sm" id="sendDigestNowBtn">📬 Send Daily Wrap-Up Now</button>
+                <button class="btn btn-sm" id="testWebhookBtn">🪝 Test Webhook</button>
               </div>
             </div>
           </div>
-
-          <div id="queue-mgr-list" class="requests-list"></div>
         </div>
       </section>
 
-      <section id="tab-settings" class="parent-panel hidden">
-        <form id="settings-form" class="settings-stack">
-          <div class="panel-card form-grid">
-            <h2>Explicit Safeguards &amp; Kid Profiles</h2>
-            <div class="form-field">
-              <label for="set-policy-mode">Approval Policy</label>
-              <select id="set-policy-mode">
-                <option value="hybrid">Hybrid (Auto-download clean; parent checks unverified; block explicit)</option>
-                <option value="strict">Strict (All requests wait for Parent Approval; block explicit)</option>
-                <option value="auto_clean">Auto-Clean Only (Auto-download clean; reject explicit &amp; unverified)</option>
-              </select>
+      <!-- TAB 5: SUPER ADMIN -->
+      <section id="tab-admin" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">⚙️ Super-Admin Console</h2>
+              <div class="muted">Manage invited remote families, Lidarr (*arr), Plex, SMTP email, and optional Google Home.</div>
             </div>
-            <div class="form-field">
-              <label for="set-max-duration">Max Song Length (seconds)</label>
-              <input id="set-max-duration" type="number" min="60" max="3600" />
+            <button class="btn btn-cyan btn-sm" id="adminScanLibraryBtn">↻ Rescan Plex Music Library</button>
+          </div>
+
+          <div class="subtabs" id="adminSubtabs">
+            <button class="subtab active" data-asub="families">👨‍👩‍👧 Families</button>
+            <button class="subtab" data-asub="arr">🎛️ Lidarr &amp; Plex</button>
+            <button class="subtab" data-asub="smtp">✉️ SMTP &amp; Discovery</button>
+            <button class="subtab" data-asub="google">🏠 Google Home (Optional)</button>
+          </div>
+
+          <!-- Admin: Families -->
+          <div id="asub-families">
+            <div id="adminFamiliesList"></div>
+            <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+            <h3 style="margin:0 0 10px;">Invite / Create New Family</h3>
+            <form id="createFamilyForm" class="form-grid">
+              <div class="field">
+                <label>Family Name</label>
+                <input id="newFamName" type="text" placeholder="e.g. Dax's Family" required />
+              </div>
+              <div class="field">
+                <label>Parent Email(s) (Cloudflare Access)</label>
+                <input id="newFamEmails" type="text" placeholder="parent@gmail.com" required />
+              </div>
+              <div class="field">
+                <label>Initial Kid(s) (comma separated)</label>
+                <input id="newFamKids" type="text" placeholder="Dax" value="Dax" />
+              </div>
+              <div class="field">
+                <label>Starting Parent PIN</label>
+                <input id="newFamPin" type="text" value="1234" minlength="4" required />
+              </div>
+              <div class="field">
+                <label>Default Approval Mode</label>
+                <select id="newFamPolicy">
+                  <option value="strict">Strict (Parent approves every song)</option>
+                  <option value="hybrid">Hybrid</option>
+                  <option value="auto_clean">Auto-Clean</option>
+                </select>
+              </div>
+              <div style="display:flex;align-items:end;">
+                <button type="submit" class="btn btn-primary">+ Create Family</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Admin: Lidarr & Plex -->
+          <div id="asub-arr" class="hidden">
+            <h3 style="margin:0 0 8px;">Lidarr (*arr for Music)</h3>
+            <label class="check-row"><input type="checkbox" id="admLidarrEnabled" /> <span>Enable Smart Hybrid Lidarr acquisition (falls back cleanly to yt-dlp)</span></label>
+            <div class="form-grid" style="margin-top:8px;">
+              <div class="field"><label>Lidarr URL</label><input id="admLidarrUrl" type="url" placeholder="http://lidarr:8686" /></div>
+              <div class="field"><label>Lidarr API Key</label><input id="admLidarrKey" type="password" placeholder="Leave blank to keep saved key" /></div>
+              <div class="field"><label>Quality Profile ID</label><input id="admLidarrQp" type="number" min="1" value="1" /></div>
+              <div class="field"><label>Metadata Profile ID</label><input id="admLidarrMp" type="number" min="1" value="1" /></div>
+              <div class="field"><label>Lidarr Root Folder</label><input id="admLidarrRoot" type="text" value="/music" /></div>
+              <div class="field"><label>Lidarr Wait Timeout (sec)</label><input id="admLidarrTimeout" type="number" min="15" max="1800" value="180" /></div>
             </div>
-            <div class="form-field form-checkbox">
-              <input id="set-auto-clean" type="checkbox" />
-              <label for="set-auto-clean">Automatically swap explicit voice/text requests to official Clean/Radio Edits when available</label>
+            <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="admTestLidarrBtn">Test Lidarr Connection</button>
+              <span id="admLidarrTestResult" class="muted"></span>
             </div>
-            <div class="form-field form-span-2">
-              <label for="set-kid-profiles">Kid Profiles (comma-separated)</label>
-              <input id="set-kid-profiles" type="text" placeholder="Alex, Sam, Family" />
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+            <h3 style="margin:0 0 8px;">Plex Media Server</h3>
+            <div class="form-grid">
+              <div class="field"><label>Plex URL</label><input id="admPlexUrl" type="url" placeholder="http://10.1.10.81:32400" /></div>
+              <div class="field"><label>Plex Token</label><input id="admPlexToken" type="password" placeholder="Leave blank to keep saved token" /></div>
+              <div class="field"><label>Music Section ID (optional)</label><input id="admPlexSection" type="text" placeholder="Auto-detect" /></div>
+              <div class="field"><label>Plex Path Prefix (optional)</label><input id="admPlexPrefix" type="text" placeholder="/data/music" /></div>
             </div>
-            <div class="form-field form-span-2">
-              <label for="set-blocked-words">Extra Blocked Words / Phrases (comma-separated)</label>
-              <input id="set-blocked-words" type="text" placeholder="custom words or song themes to block" />
-            </div>
-            <div class="form-field form-span-2">
-              <label for="set-blocked-artists">Blocked Artists (comma-separated)</label>
-              <input id="set-blocked-artists" type="text" placeholder="Artist names to always block" />
+            <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="admSaveArrBtn">Save Lidarr &amp; Plex Settings</button>
+              <button class="btn btn-sm" id="admTestPlexBtn">Test Plex Connection</button>
+              <span id="admPlexTestResult" class="muted"></span>
             </div>
           </div>
 
-          <div class="panel-card form-grid">
-            <h2>Plex Media Server</h2>
-            <div class="form-field">
-              <label for="set-plex-url">Plex Server URL</label>
-              <input id="set-plex-url" type="url" placeholder="http://192.168.1.50:32400" />
+          <!-- Admin: SMTP & Discovery -->
+          <div id="asub-smtp" class="hidden">
+            <div class="form-grid">
+              <div class="field"><label>Public Base URL (for email links &amp; WebDAV)</label><input id="admPublicUrl" type="url" placeholder="https://tunes.burks.pro" /></div>
+              <div class="field"><label>SMTP Host</label><input id="admSmtpHost" type="text" placeholder="smtp.gmail.com" /></div>
+              <div class="field"><label>SMTP Port</label><input id="admSmtpPort" type="number" value="587" /></div>
+              <div class="field"><label>SMTP Username</label><input id="admSmtpUser" type="text" placeholder="you@gmail.com" /></div>
+              <div class="field"><label>SMTP App Password</label><input id="admSmtpPass" type="password" placeholder="Leave blank to keep saved password" /></div>
+              <div class="field"><label>From Email Address</label><input id="admSmtpFrom" type="email" placeholder="PocketTunes &lt;you@gmail.com&gt;" /></div>
             </div>
-            <div class="form-field">
-              <label for="set-plex-token">Plex Token (leave blank to keep existing)</label>
-              <input id="set-plex-token" type="password" placeholder="X-Plex-Token" autocomplete="off" />
+            <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:8px;">
+              <label class="check-row"><input type="checkbox" id="admSmtpTls" checked /> <span>Use STARTTLS (port 587)</span></label>
+              <label class="check-row"><input type="checkbox" id="admSmtpSsl" /> <span>Use SSL/TLS (port 465)</span></label>
             </div>
-            <div class="form-field">
-              <label for="set-plex-section">Music Library Section ID</label>
-              <input id="set-plex-section" type="text" placeholder="Auto-detect or enter ID (e.g., 4)" />
+            <div class="field" style="margin-top:10px;max-width:420px;">
+              <label>Optional Last.fm API Key (extra Similar Songs source)</label>
+              <input id="admLastfmKey" type="password" placeholder="Leave blank if unused" />
             </div>
-            <div class="form-field">
-              <label for="set-plex-prefix">Plex Path Mapping (optional)</label>
-              <input id="set-plex-prefix" type="text" placeholder="e.g., /data/kids-music if Plex path differs" />
-            </div>
-            <div class="form-actions form-span-2">
-              <button id="test-plex-btn" class="btn btn-secondary" type="button">Test &amp; Find Music Library</button>
-              <button id="scan-plex-btn" class="btn btn-secondary" type="button">Trigger Scan Now</button>
-              <span id="plex-test-status" class="inline-status"></span>
+            <div style="margin-top:14px;">
+              <button class="btn btn-primary" id="admSaveSmtpBtn">Save SMTP &amp; URL Settings</button>
             </div>
           </div>
 
-          <div class="panel-card form-grid">
-            <h2>Google Home (Google Keep List + Cast TTS)</h2>
-            <div class="form-field form-checkbox form-span-2">
-              <input id="set-keep-enabled" type="checkbox" />
-              <label for="set-keep-enabled">Poll Google Keep list for voice requests (&ldquo;Hey Google, add Song by Artist to my Music Requests list&rdquo;)</label>
+          <!-- Admin: Optional Google Home -->
+          <div id="asub-google" class="hidden">
+            <p class="muted" style="margin-top:0;">Optional local-LAN integrations inherited from KidTune (disabled by default).</p>
+            <label class="check-row"><input type="checkbox" id="admKeepEnabled" /> <span>Enable Google Keep Voice Requests Polling</span></label>
+            <div class="form-grid" style="margin-top:6px;">
+              <div class="field"><label>Google Email</label><input id="admKeepEmail" type="email" /></div>
+              <div class="field"><label>Google Keep Master Token</label><input id="admKeepToken" type="password" placeholder="Leave blank to keep saved" /></div>
+              <div class="field"><label>Keep List Name</label><input id="admKeepList" type="text" value="Music Requests" /></div>
             </div>
-            <div class="form-field">
-              <label for="set-keep-email">Google Account Email</label>
-              <input id="set-keep-email" type="email" placeholder="parent@gmail.com" />
+            <label class="check-row" style="margin-top:12px;"><input type="checkbox" id="admCastEnabled" /> <span>Enable Google Cast Spoken Announcements</span></label>
+            <div class="field" style="max-width:480px;">
+              <label>Target Cast Speakers (comma separated names or LAN IPs)</label>
+              <input id="admCastDevices" type="text" placeholder="Living Room Speaker" />
             </div>
-            <div class="form-field">
-              <label for="set-keep-token">Google Keep Master Token (leave blank to keep)</label>
-              <input id="set-keep-token" type="password" placeholder="aas_et/..." autocomplete="off" />
-            </div>
-            <div class="form-field">
-              <label for="set-keep-list">Keep List Title</label>
-              <input id="set-keep-list" type="text" placeholder="Music Requests" />
-            </div>
-            <div class="form-field">
-              <label for="set-keep-interval">Poll Interval (seconds)</label>
-              <input id="set-keep-interval" type="number" min="15" max="3600" />
-            </div>
-            <div class="form-actions form-span-2">
-              <button id="sync-keep-btn" class="btn btn-secondary" type="button">Sync Google Keep Now</button>
-              <span id="keep-sync-status" class="inline-status"></span>
-            </div>
-
-            <hr class="divider form-span-2" />
-
-            <div class="form-field form-checkbox form-span-2">
-              <input id="set-cast-enabled" type="checkbox" />
-              <label for="set-cast-enabled">Broadcast voice announcements on Google Home speakers when songs finish or are blocked</label>
-            </div>
-            <div class="form-field form-span-2">
-              <label for="set-cast-devices">Target Speakers (comma-separated names or IPs; blank = all speakers)</label>
-              <input id="set-cast-devices" type="text" placeholder="Kitchen Speaker, Kids Room" />
-            </div>
-            <div class="form-field form-span-2">
-              <label for="set-public-url">Server LAN URL (used by Google Home to stream TTS audio)</label>
-              <input id="set-public-url" type="url" placeholder="http://192.168.1.50:8484" />
-            </div>
-            <div class="form-actions form-span-2">
-              <button id="discover-cast-btn" class="btn btn-secondary" type="button">Discover Speakers</button>
-              <button id="test-cast-btn" class="btn btn-secondary" type="button">Send Test Announcement</button>
-              <span id="cast-status" class="inline-status"></span>
+            <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="admSaveGoogleBtn">Save Google Home Settings</button>
+              <button class="btn btn-sm" id="admPollKeepBtn">Poll Keep Now</button>
             </div>
           </div>
-
-          <div class="save-bar">
-            <button id="save-settings-btn" class="btn btn-primary" type="submit">Save Settings</button>
-            <span id="settings-save-status" class="inline-status"></span>
-          </div>
-        </form>
-
-        <form id="pin-form" class="panel-card form-grid">
-          <h2>Parent PIN Security</h2>
-          <div class="form-field">
-            <label for="pin-current">Current PIN</label>
-            <input id="pin-current" type="password" inputmode="numeric" minlength="4" required />
-          </div>
-          <div class="form-field">
-            <label for="pin-new">New PIN (4+ digits)</label>
-            <input id="pin-new" type="password" inputmode="numeric" minlength="4" required />
-          </div>
-          <div class="form-actions form-span-2">
-            <button id="change-pin-btn" class="btn btn-secondary" type="submit">Update Parent PIN</button>
-            <span id="pin-status" class="inline-status"></span>
-          </div>
-        </form>
+        </div>
       </section>
     </main>
   </div>
 
-  <!-- Parent PIN Modal -->
-  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+  <!-- Album Details Modal -->
+  <div id="albumModal" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="modal-header">
-        <h2 id="pin-modal-title">Unlock Parent Mode</h2>
-        <button id="close-pin-modal" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      <div class="card-header">
+        <div style="display:flex;gap:12px;align-items:center;">
+          <img id="albumModalArt" class="track-art" alt="" />
+          <div>
+            <h2 id="albumModalTitle" class="card-title"></h2>
+            <div id="albumModalMeta" class="muted"></div>
+          </div>
+        </div>
+        <button class="btn btn-sm" id="closeAlbumModalBtn">✕ Close</button>
       </div>
-      <p class="modal-copy">Enter your Parent PIN to review flagged songs, manage parent downloads, or update safety settings.</p>
-      <form id="pin-login-form" class="pin-login-form">
-        <label for="pin-login-input" class="sr-only">Parent PIN</label>
-        <input
-          id="pin-login-input"
-          type="password"
-          inputmode="numeric"
-          autocomplete="off"
-          placeholder="Enter PIN"
-          required
-        />
-        <p id="pin-login-error" class="error-text hidden"></p>
-        <button id="pin-login-submit" class="btn btn-primary" type="submit">Unlock</button>
-      </form>
+      <div style="margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" id="requestWholeAlbumBtn">➕ Request All Safe Tracks in Album</button>
+      </div>
+      <div id="albumModalTracks"></div>
     </div>
   </div>
 
-  <!-- Album Tracklist Modal -->
-  <div id="album-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="album-modal-title">
-    <div class="modal-card modal-album">
-      <div class="modal-header">
-        <h2 id="album-modal-title">Album Tracks</h2>
-        <button id="close-album-modal" class="btn-icon" type="button" aria-label="Close album view">&times;</button>
-      </div>
-      <div id="album-modal-hero" class="album-modal-hero"></div>
-      <div id="album-modal-tracks" class="album-modal-tracks"></div>
-      <div id="album-modal-footer" class="album-modal-footer"></div>
+  <!-- Floating 30s Audio Preview Bar -->
+  <div id="previewBar" class="preview-bar hidden">
+    <img id="previewArt" alt="" />
+    <div style="min-width:110px;max-width:190px;overflow:hidden;">
+      <div id="previewTitle" class="track-title"></div>
+      <div id="previewArtist" class="track-meta"></div>
     </div>
+    <audio id="previewAudio" controls autoplay></audio>
+    <button class="btn btn-sm" id="closePreviewBtn">✕</button>
   </div>
 
-  <div id="toast-region" class="toast-region" aria-live="polite"></div>
-
-  <script type="module" src="/static/js/app.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/app.js"></script>
 </body>
 </html>

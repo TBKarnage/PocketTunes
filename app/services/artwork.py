@@ -140,13 +140,34 @@ def extract_local_cover(file_path: str) -> Optional[tuple[bytes, str]]:
                 pass
 
     if audio.is_file():
+        ext = audio.suffix.lower()
         try:
-            mp4 = MP4(str(audio))
-            covr = (mp4.tags or {}).get("covr")
-            if covr:
-                first = covr[0]
-                mime = "image/png" if getattr(first, "imageformat", None) == MP4Cover.FORMAT_PNG else "image/jpeg"
-                return bytes(first), mime
+            if ext == ".mp3":
+                from mutagen.id3 import ID3
+
+                id3 = ID3(str(audio))
+                apics = id3.getall("APIC")
+                if apics:
+                    first = apics[0]
+                    return bytes(first.data), (first.mime or "image/jpeg")
+            elif ext == ".flac":
+                from mutagen.flac import FLAC
+
+                fl = FLAC(str(audio))
+                if fl.pictures:
+                    first = fl.pictures[0]
+                    return bytes(first.data), (first.mime or "image/jpeg")
+            else:
+                mp4 = MP4(str(audio))
+                covr = (mp4.tags or {}).get("covr")
+                if covr:
+                    first = covr[0]
+                    mime = (
+                        "image/png"
+                        if getattr(first, "imageformat", None) == MP4Cover.FORMAT_PNG
+                        else "image/jpeg"
+                    )
+                    return bytes(first), mime
         except Exception:
             pass
     return None

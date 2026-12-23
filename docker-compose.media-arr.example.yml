@@ -1,0 +1,57 @@
+# ==============================================================================
+# Optional Companion Media Stack: Lidarr + slskd (Soulseek) + Soularr
+#
+# Paste these services into your existing Docker media stack (alongside Plex,
+# Prowlarr, qBittorrent/SABnzbd, etc.) so PocketTunes can acquire studio tracks
+# through Lidarr and share the exact same /music library with Plex!
+#
+# See docs/LIDARR_SETUP.md for step-by-step setup instructions.
+# ==============================================================================
+
+services:
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/Los_Angeles
+    ports:
+      - "8686:8686"
+    volumes:
+      - ./lidarr-config:/config
+      # IMPORTANT: Use the EXACT same music library mount path as PocketTunes & Plex
+      - ${HOST_MUSIC_PATH:-/mnt/media/music}:/music
+      - ${HOST_DOWNLOADS_PATH:-/mnt/media/downloads}:/downloads
+
+  # Optional: slskd (Soulseek web daemon — incredible for music discovery & rare tracks)
+  slskd:
+    image: slskd/slskd:latest
+    container_name: slskd
+    restart: unless-stopped
+    environment:
+      - SLSKD_REMOTE_CONFIGURATION=true
+      - SLSKD_SHARED_DIR=/music
+    ports:
+      - "5030:5030"
+      - "50300:50300"
+    volumes:
+      - ./slskd-app:/app
+      - ${HOST_MUSIC_PATH:-/mnt/media/music}:/music:ro
+      - ${HOST_DOWNLOADS_PATH:-/mnt/media/downloads/slskd}:/downloads
+
+  # Optional: Soularr bridges Lidarr's Wanted list -> slskd automatically!
+  soularr:
+    image: mrusse08/soularr:latest
+    container_name: soularr
+    restart: unless-stopped
+    depends_on:
+      - lidarr
+      - slskd
+    environment:
+      - TZ=America/Los_Angeles
+      - SCRIPT_INTERVAL=300
+    volumes:
+      - ./soularr-data:/data
+      - ${HOST_DOWNLOADS_PATH:-/mnt/media/downloads/slskd}:/downloads
